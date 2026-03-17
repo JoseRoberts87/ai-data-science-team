@@ -52,5 +52,8 @@ class SQLOutputParser(BaseOutputParser):
         if sql_code is not None:
             return sql_code
         else:
-            # Assume ```sql wasn't used
+            # Try to find a bare SELECT statement (common with local models that skip code fences)
+            select_match = re.search(r'(?i)(SELECT\b.*)', text, re.DOTALL)
+            if select_match:
+                return select_match.group(1).strip()
             return text

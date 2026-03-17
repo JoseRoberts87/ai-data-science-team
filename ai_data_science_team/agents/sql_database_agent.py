@@ -714,11 +714,15 @@ def make_sql_database_agent(
             }
         )
 
+        # Normalise: strip comments and take only the first statement
+        sql_query_code = _first_sql_statement(_strip_sql_comments(sql_query_code))
+
         validation_error = _validate_sql(sql_query_code, safe_mode=safe_mode)
         if validation_error:
             return {
                 "sql_query_code": sql_query_code,
                 "sql_database_error": validation_error,
+                "sql_database_function_name": function_name,
                 "all_sql_database_summary": all_sql_database_summary,
                 "recommended_steps": steps_for_prompt,
             }
@@ -851,16 +855,19 @@ def {function_name}(connection):
     def fix_sql_database_code(state: GraphState):
         prompt = """
         You are a SQL Database Agent code fixer. Your job is to create a {function_name}(connection) function that can be run on a sql connection. The function is currently broken and needs to be fixed.
-        
+
         Make sure to only return the function definition for {function_name}().
-        
+
         Return Python code in ```python``` format with a single function definition, {function_name}(connection), that includes all imports inside the function. The connection object is a SQLAlchemy connection object. Don't specify the class of the connection object, just use it as an argument to the function.
-        
-        This is the broken code (please fix): 
+
+        This is the broken code (please fix):
         {code_snippet}
 
         Last Known Error:
         {error}
+
+        Database schema metadata (use the correct schema and table names from here):
+        {all_sql_database_summary}
         """
 
         return node_func_fix_agent_code(
@@ -971,13 +978,41 @@ def smart_schema_filter(
         return all_sql_database_summary
 
 
-def _truncate_metadata(metadata: str) -> str:
-    """Truncate metadata text to avoid overruns."""
+def _truncate_metadata(metadata) -> str:
+    """Convert metadata dict to a compact schema summary, or truncate if already a string."""
     if metadata is None:
         return ""
-    if len(metadata) <= MAX_SCHEMA_CHARS:
-        return metadata
-    return metadata[:MAX_SCHEMA_CHARS] + "\n\n[truncated]"
+    # If it's a dict (from get_database_metadata), build a compact human-readable summary
+    if isinstance(metadata, dict):
+        lines = [f"dialect: {metadata.get('dialect', 'unknown')}"]
+        for schema in metadata.get("schemas", []):
+            schema_name = schema.get("schema_name", "public")
+            for table in schema.get("tables", []):
+                table_name = table.get("table_name", "")
+                cols = ", ".join(c["name"] for c in table.get("columns", []))
+                lines.append(f"{schema_name}.{table_name}({cols})")
+        return "\n".join(lines)
+    # If it's already a string, truncate if needed
+    s = str(metadata)
+    if len(s) <= MAX_SCHEMA_CHARS:
+        return s
+    return s[:MAX_SCHEMA_CHARS] + "\n\n[truncated]"
+
+
+def _strip_sql_comments(sql_text: str) -> str:
+    """Remove leading block comments (/* ... */) and line comments (-- ...) to get to the first statement."""
+    import re
+    # Remove block comments
+    sql_text = re.sub(r'/\*.*?\*/', '', sql_text, flags=re.DOTALL)
+    # Remove line comments
+    sql_text = re.sub(r'--[^\n]*', '', sql_text)
+    return sql_text.strip()
+
+
+def _first_sql_statement(sql_text: str) -> str:
+    """Return only the first semicolon-terminated SQL statement, or the full text if no semicolon."""
+    first = sql_text.split(';')[0].strip()
+    return first if first else sql_text
 
 
 def _validate_sql(sql_text: str, safe_mode: bool = True):
@@ -989,7 +1024,8 @@ def _validate_sql(sql_text: str, safe_mode: bool = True):
         return "SQL generation failed: empty query."
     if not safe_mode:
         return None
-    lowered = sql_text.strip().lower()
+    cleaned = _first_sql_statement(_strip_sql_comments(sql_text))
+    lowered = cleaned.lower()
     if not lowered.startswith("select"):
         return "Only read-only SELECT queries are allowed (safe_mode=True)."
     unsafe_keywords = ["insert", "update", "delete", "drop", "alter", "truncate", "create", "replace"]

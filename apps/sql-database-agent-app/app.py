@@ -13,20 +13,26 @@ import streamlit as st
 import sqlalchemy as sql
 import pandas as pd
 import asyncio
+import os
 
 from langchain_community.chat_message_histories import StreamlitChatMessageHistory
 from langchain_openai import ChatOpenAI
+from langchain_ollama import ChatOllama
 
 from ai_data_science_team.agents import SQLDatabaseAgent
 
 # * APP INPUTS ----
 
 # MODIFY THIS TO YOUR DATABASE PATH IF YOU WANT TO USE A DIFFERENT DATABASE
+_APP_DIR = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.abspath(os.path.join(_APP_DIR, "../../.."))
 DB_OPTIONS = {
-    "Northwind Database": "sqlite:///data/northwind.db",
+    "Meridian": "postgresql://meridian_user:meridian_pass@localhost:5432/meridian",
+    "Northwind Database": f"sqlite:///{_REPO_ROOT}/data/northwind.db",
 }
 
-MODEL_LIST = ['gpt-4o-mini', 'gpt-4o']
+OPENAI_MODEL_LIST = ['gpt-4o-mini', 'gpt-4o']
+OLLAMA_MODEL_LIST = ['gpt-oss:20b']
 
 TITLE = "Your SQL Database Agent"
 
@@ -60,47 +66,38 @@ db_option = st.sidebar.selectbox(
 
 st.session_state["PATH_DB"] = DB_OPTIONS.get(db_option)
 
-sql_engine = sql.create_engine(st.session_state["PATH_DB"])
-
-conn = sql_engine.connect()
-
-# * OpenAI API Key
-
-st.sidebar.header("Enter your OpenAI API Key")
-
-st.session_state["OPENAI_API_KEY"] = st.sidebar.text_input("API Key", type="password", help="Your OpenAI API key is required for the app to function.")
-
-# Test OpenAI API Key
-if st.session_state["OPENAI_API_KEY"]:
-    # Set the API key for OpenAI
-    client = OpenAI(api_key=st.session_state["OPENAI_API_KEY"])
-    
-    # Test the API key (optional)
-    try:
-        # Example: Fetch models to validate the key
-        models = client.models.list()
-        st.success("API Key is valid!")
-    except Exception as e:
-        st.error(f"Invalid API Key: {e}")
-else:
-    st.info("Please enter your OpenAI API Key to proceed.")
+try:
+    sql_engine = sql.create_engine(st.session_state["PATH_DB"])
+    conn = sql_engine.connect()
+except Exception as e:
+    st.error(f"Could not connect to database: {e}")
     st.stop()
 
+# * LLM Provider Selection
 
-# * OpenAI Model Selection
+provider = st.sidebar.selectbox("LLM Provider", ["OpenAI", "Ollama"])
 
-model_option = st.sidebar.selectbox(
-    "Choose OpenAI model",
-    MODEL_LIST,
-    index=0
-)
+if provider == "OpenAI":
+    st.sidebar.header("Enter your OpenAI API Key")
+    st.session_state["OPENAI_API_KEY"] = st.sidebar.text_input("API Key", type="password", help="Your OpenAI API key is required for the app to function.")
 
-OPENAI_LLM = ChatOpenAI(
-    model = model_option,
-    api_key=st.session_state["OPENAI_API_KEY"]
-)
+    if st.session_state["OPENAI_API_KEY"]:
+        client = OpenAI(api_key=st.session_state["OPENAI_API_KEY"])
+        try:
+            client.models.list()
+            st.success("API Key is valid!")
+        except Exception as e:
+            st.error(f"Invalid API Key: {e}")
+    else:
+        st.info("Please enter your OpenAI API Key to proceed.")
+        st.stop()
 
-llm = OPENAI_LLM
+    model_option = st.sidebar.selectbox("Choose OpenAI model", OPENAI_MODEL_LIST, index=0)
+    llm = ChatOpenAI(model=model_option, api_key=st.session_state["OPENAI_API_KEY"])
+
+else:  # Ollama
+    model_option = st.sidebar.selectbox("Choose Ollama model", OLLAMA_MODEL_LIST, index=0)
+    llm = ChatOllama(model=model_option)
 
 # * STREAMLIT 
 
@@ -144,8 +141,8 @@ async def handle_question(question):
 
 
 if st.session_state["PATH_DB"] and (question := st.chat_input("Enter your question here:", key="query_input")):
-    
-    if not st.session_state["OPENAI_API_KEY"]:
+
+    if provider == "OpenAI" and not st.session_state.get("OPENAI_API_KEY"):
         st.error("Please enter your OpenAI API Key to proceed.")
         st.stop()
     

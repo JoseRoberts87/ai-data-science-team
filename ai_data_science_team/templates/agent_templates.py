@@ -682,14 +682,15 @@ def node_func_execute_agent_from_sql_connection(
     # Execute the code snippet to define the agent function
     local_vars = {}
     global_vars = {}
-    exec(agent_code, global_vars, local_vars)
+    try:
+        exec(agent_code, global_vars, local_vars)
+    except Exception as e:
+        return {result_key: None, error_key: f"{error_message_prefix}Code compilation error: {e}"}
 
     # Retrieve the agent function from the executed code
     agent_function = local_vars.get(agent_function_name, None)
     if agent_function is None or not callable(agent_function):
-        raise ValueError(
-            f"Agent function '{agent_function_name}' not found or not callable in the provided code."
-        )
+        return {result_key: None, error_key: f"{error_message_prefix}Agent function '{agent_function_name}' not found or not callable in the provided code."}
 
     # Execute the agent function
     agent_error = None
@@ -703,6 +704,11 @@ def node_func_execute_agent_from_sql_connection(
     except Exception as e:
         print(e)
         agent_error = f"{error_message_prefix}{str(e)}"
+        # Roll back any failed transaction so the connection is usable for retries
+        try:
+            connection.rollback()
+        except Exception:
+            pass
 
     # Return results
     output = {result_key: result, error_key: agent_error}
@@ -761,6 +767,12 @@ def node_func_fix_agent_code(
     code_snippet = state.get(code_snippet_key)
     error_message = state.get(error_key)
 
+    # Escape braces in any values that may contain JSON/dicts (e.g. schema summaries)
+    # so they don't break str.format()
+    def _safe(val):
+        s = str(val) if val is not None else ""
+        return s.replace("{", "{{").replace("}", "}}")
+
     # Format the prompt with the code snippet and the error
     prompt = prompt_template.format(
         code_snippet=code_snippet,
@@ -768,6 +780,7 @@ def node_func_fix_agent_code(
         function_name=function_name,
         user_instructions=state.get("user_instructions"),
         recommended_steps=state.get("recommended_steps"),
+        all_sql_database_summary=_safe(state.get("all_sql_database_summary", "")),
     )
 
     # Execute the prompt with the LLM
