@@ -23,13 +23,23 @@ from ai_data_science_team.agents import SQLDatabaseAgent
 
 # * APP INPUTS ----
 
-# MODIFY THIS TO YOUR DATABASE PATH IF YOU WANT TO USE A DIFFERENT DATABASE
 _APP_DIR = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = os.path.abspath(os.path.join(_APP_DIR, "../../.."))
-DB_OPTIONS = {
-    "Meridian": "postgresql://meridian_user:meridian_pass@localhost:5432/meridian",
-    "Northwind Database": f"sqlite:///{_REPO_ROOT}/data/northwind.db",
+
+# Preset connections — add your own here
+DB_PRESETS = {
+    "Meridian (PostgreSQL)": "postgresql://meridian_user:meridian_pass@localhost:5432/meridian",
+    "Northwind (SQLite)": f"sqlite:///{_REPO_ROOT}/data/northwind.db",
+    "SQL Server": None,  # configured dynamically via sidebar form
 }
+
+# Windows ODBC drivers listed in preference order
+_SQLSERVER_DRIVERS = [
+    "ODBC Driver 18 for SQL Server",
+    "ODBC Driver 17 for SQL Server",
+    "ODBC Driver 13 for SQL Server",
+    "SQL Server",
+]
 
 OPENAI_MODEL_LIST = ['gpt-4o-mini', 'gpt-4o']
 OLLAMA_MODEL_LIST = ['gpt-oss:20b']
@@ -59,12 +69,40 @@ with st.expander("Example Questions", expanded=False):
 
 # Database Selection
 
-db_option = st.sidebar.selectbox(
-    "Select a Database",
-    list(DB_OPTIONS.keys()),
-)
+db_option = st.sidebar.selectbox("Select a Database", list(DB_PRESETS.keys()))
 
-st.session_state["PATH_DB"] = DB_OPTIONS.get(db_option)
+if db_option == "SQL Server":
+    st.sidebar.subheader("SQL Server Connection")
+    ss_host     = st.sidebar.text_input("Host / Server", value="localhost")
+    ss_port     = st.sidebar.text_input("Port", value="1433")
+    ss_db       = st.sidebar.text_input("Database name")
+    ss_auth     = st.sidebar.radio("Authentication", ["SQL Server Login", "Windows Authentication"])
+    if ss_auth == "SQL Server Login":
+        ss_user = st.sidebar.text_input("Username")
+        ss_pass = st.sidebar.text_input("Password", type="password")
+    else:
+        ss_user = ss_pass = None
+    ss_driver   = st.sidebar.selectbox("ODBC Driver", _SQLSERVER_DRIVERS)
+    ss_trust    = st.sidebar.checkbox("Trust server certificate (TrustServerCertificate=yes)", value=True)
+
+    # Build connection string
+    trust_param = "yes" if ss_trust else "no"
+    if ss_auth == "Windows Authentication":
+        conn_str = (
+            f"mssql+pyodbc://@{ss_host}:{ss_port}/{ss_db}"
+            f"?driver={ss_driver.replace(' ', '+')}"
+            f"&trusted_connection=yes"
+            f"&TrustServerCertificate={trust_param}"
+        )
+    else:
+        conn_str = (
+            f"mssql+pyodbc://{ss_user}:{ss_pass}@{ss_host}:{ss_port}/{ss_db}"
+            f"?driver={ss_driver.replace(' ', '+')}"
+            f"&TrustServerCertificate={trust_param}"
+        )
+    st.session_state["PATH_DB"] = conn_str
+else:
+    st.session_state["PATH_DB"] = DB_PRESETS.get(db_option)
 
 try:
     sql_engine = sql.create_engine(st.session_state["PATH_DB"])
