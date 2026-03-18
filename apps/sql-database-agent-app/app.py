@@ -74,7 +74,6 @@ db_option = st.sidebar.selectbox("Select a Database", list(DB_PRESETS.keys()))
 if db_option == "SQL Server":
     st.sidebar.subheader("SQL Server Connection")
     ss_host     = st.sidebar.text_input("Host / Server", value="localhost")
-    ss_port     = st.sidebar.text_input("Port", value="1433")
     ss_db       = st.sidebar.text_input("Database name")
     ss_auth     = st.sidebar.radio("Authentication", ["SQL Server Login", "Windows Authentication"])
     if ss_auth == "SQL Server Login":
@@ -89,14 +88,14 @@ if db_option == "SQL Server":
     trust_param = "yes" if ss_trust else "no"
     if ss_auth == "Windows Authentication":
         conn_str = (
-            f"mssql+pyodbc://@{ss_host}:{ss_port}/{ss_db}"
+            f"mssql+pyodbc://@{ss_host}/{ss_db}"
             f"?driver={ss_driver.replace(' ', '+')}"
             f"&trusted_connection=yes"
             f"&TrustServerCertificate={trust_param}"
         )
     else:
         conn_str = (
-            f"mssql+pyodbc://{ss_user}:{ss_pass}@{ss_host}:{ss_port}/{ss_db}"
+            f"mssql+pyodbc://{ss_user}:{ss_pass}@{ss_host}/{ss_db}"
             f"?driver={ss_driver.replace(' ', '+')}"
             f"&TrustServerCertificate={trust_param}"
         )
